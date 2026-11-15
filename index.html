@@ -254,6 +254,11 @@ mark{background:var(--accent);color:var(--on-accent);padding:0 2px}
 .tabs button[aria-current="page"]{color:var(--accent);font-weight:500}
 .tabs button[aria-current="page"]::after{content:"";position:absolute;left:25%;right:25%;top:-1px;height:3px;background:var(--accent)}
 
+.sync{margin-top:20px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.sync:empty{display:none}
+.sync .hint{margin:0;font-size:14px}
+.sync .st-ok,.sync .st-dirty{color:var(--accent)}
+.sync .mini[disabled]{opacity:.5}
 .inst{margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .inst:empty{display:none}
 .inst .hint{margin:0;font-size:14px}
@@ -317,7 +322,7 @@ function setTheme(t){
   applyTheme();
 }
 applyTheme();
-function themeBar(){return themeBar0()+'<div class="inst" id="inst">'+instHtml()+'</div>'}
+function themeBar(){return '<div class="sync" id="syncbar">'+syncHtml()+'</div>'+themeBar0()+'<div class="inst" id="inst">'+instHtml()+'</div>'}
 function themeBar0(){
   var o=[['auto','Otomatik'],['light','Açık'],['dark','Koyu']];
   return '<div class="theme"><span class="mono">Tema</span><div class="tseg" role="group" aria-label="Tema">'
@@ -345,7 +350,7 @@ if(!db||!db.entries)db={entries:{},wonders:[],seeded:false};
 if(!Array.isArray(db.wonders))db.wonders=[];
 if(!Array.isArray(db.notes))db.notes=[];
 Object.keys(db.entries).forEach(function(k){var b=blank(),e=db.entries[k];for(var f in b)if(e[f]==null)e[f]=b[f]});
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}if(typeof updSync==='function')updSync()}
 var st;function save(){clearTimeout(st);st=setTimeout(persist,250)}
 window.addEventListener('pagehide',persist);
 document.addEventListener('visibilitychange',function(){if(document.hidden)persist()});
@@ -506,7 +511,7 @@ function renderToday(){
       (e.tags.length?'<div class="chips">'+tagChips(e.tags,true)+'</div>':'')
       +'<input type="text" class="line taginput" data-f="tagIn" placeholder="Etiket yaz, Enter ile ekle" aria-label="Etiket ekle" autocomplete="off" autocapitalize="none" enterkeyhint="done">'
       +(sug.length?'<div class="sugs"><span class="mono">Sık kullanılan</span>'+sug.map(function(t){return '<button type="button" class="chip sug" data-act="sugTag" data-tag="'+esc(t)+'">+ #'+esc(t)+'</button>'}).join('')+'</div>':''))
-    +'<div class="foot"><span>Kayıtlar yalnızca bu tarayıcıda saklanır. <button type="button" class="link" data-act="toBackup">Yedekle</button></span>'
+    +'<div class="foot"><span>Kayıtlar bu cihazda saklanır; buluta “Güncelle” ile kaydedersin. <button type="button" class="link" data-act="toBackup">Yedekle</button></span>'
     +(has(db.entries[cur])?'<button type="button" class="link'+(confirmDel?' sure':'')+'" data-act="delEntry">'+(confirmDel?'Emin misin? Tekrar dokun':'Bu günün kaydını sil')+'</button>':'')
     +'</div>';
   V.querySelectorAll('textarea.auto').forEach(autosize);
@@ -918,6 +923,13 @@ document.addEventListener('click',function(ev){
     case 'wkNow':wk=weekStart(today());render();window.scrollTo(0,0);break;
     case 'copyMonth':copyText(monthText(),'moout','moMsg');break;
     case 'install':if(dip){dip.prompt();dip=null;var ie=document.getElementById('inst');if(ie)ie.innerHTML=instHtml()}break;
+    case 'codeForm':S.form=true;S.msg='';updSync();setTimeout(function(){var i=document.getElementById('codeIn');if(i)i.focus()},30);break;
+    case 'codeOk':var ci=document.getElementById('codeIn');setCode(ci?ci.value:'');break;
+    case 'codeGen':var cg=document.getElementById('codeIn');if(cg)cg.value=genCode();break;
+    case 'codeCancel':S.form=false;S.msg='';updSync();break;
+    case 'codeShow':S.show=!S.show;updSync();break;
+    case 'codeDel':removeCode();break;
+    case 'syncNow':syncNow();break;
     case 'copyWeek':copyText(weekText(),'wkout','wkMsg');break;
     case 'tagFilter':tagF=(tagF===b.dataset.tag)?'':b.dataset.tag;render();break;
     case 'toBackup':bkOpen=true;searchSub='entries';go('search');setTimeout(function(){var s=document.getElementById('backup');if(s)s.scrollIntoView()},40);break;
@@ -1016,12 +1028,243 @@ function pwa(){
     };
     var ready=(document.fonts&&document.fonts.load)?document.fonts.load('italic 100px "Instrument Serif"'):Promise.resolve();
     ready.then(build,build);
-    if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(function(){});
+    if('serviceWorker' in navigator)navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})}).catch(function(){});
+    if(window.caches)caches.keys().then(function(k){k.forEach(function(n){if(n.indexOf('kenar-notlari')===0)caches.delete(n)})}).catch(function(){});
   }catch(e){}
 }
+/* ---------- bulut eşitleme (Firebase) · giriş yok, eşitleme koduyla, yalnızca "Güncelle" ile ---------- */
+var FBCFG={
+  apiKey:"AIzaSyAJ4vtX3utZBwJAKVB31pDS1C9MjoXg3Jw",
+  authDomain:"takvim-e0f90.firebaseapp.com",
+  projectId:"takvim-e0f90",
+  storageBucket:"takvim-e0f90.firebasestorage.app",
+  messagingSenderId:"495037283991",
+  appId:"1:495037283991:web:be156283313ba82a1033d2"
+};
+var CODEKEY='kenar-kod';
+var S={cid:'',code:'',key:null,status:'init',msg:'',busy:false,okAt:'',html:'',form:false,show:false,sent:{entries:{},wonders:{},notes:{}},fs:null};
+var enc=new TextEncoder(),dec=new TextDecoder();
+function b64(buf){var a=new Uint8Array(buf),t='';for(var i=0;i<a.length;i++)t+=String.fromCharCode(a[i]);return btoa(t)}
+function unb64(t){var x=atob(t),a=new Uint8Array(x.length);for(var i=0;i<x.length;i++)a[i]=x.charCodeAt(i);return a}
+function normCode(x){return String(x||'').toLowerCase().replace(/[\s-]+/g,'')}
+function fmtCode(c){return c.replace(/(.{4})(?=.)/g,'$1-')}
+function genCode(){
+  var al='abcdefghjkmnpqrstuvwxyz23456789',a=crypto.getRandomValues(new Uint8Array(16)),t='';
+  for(var i=0;i<16;i++)t+=al[a[i]%al.length];
+  return fmtCode(t);
+}
+function deriveKeys(code){
+  var sub=crypto.subtle;
+  return sub.digest('SHA-256',enc.encode('kenar-id|'+code)).then(function(h){
+    var hex=Array.from(new Uint8Array(h)).map(function(x){return ('0'+x.toString(16)).slice(-2)}).join('');
+    return sub.importKey('raw',enc.encode(code),'PBKDF2',false,['deriveKey']).then(function(km){
+      return sub.deriveKey({name:'PBKDF2',salt:enc.encode('kenar-notlari-tuz'),iterations:150000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    }).then(function(key){return {cid:hex,key:key}});
+  });
+}
+function encObj(o){
+  var iv=crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({name:'AES-GCM',iv:iv},S.key,enc.encode(JSON.stringify(o))).then(function(ct){return {u:o.u||0,iv:b64(iv),d:b64(ct)}});
+}
+function decDoc(d){
+  return crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(d.iv)},S.key,unb64(d.d)).then(function(pt){return JSON.parse(dec.decode(pt))});
+}
+
+function jsig(o){var c=Object.assign({},o);delete c.u;return JSON.stringify(c)}
+function putIn(arr,id,o){for(var i=0;i<arr.length;i++)if(arr[i].id===id){arr[i]=o;return}arr.unshift(o)}
+var COL={
+  entries:{
+    ids:function(){return Object.keys(db.entries).filter(function(k){return !db.entries[k].sample&&has(db.entries[k])})},
+    get:function(k){return db.entries[k]},put:function(k,o){db.entries[k]=o},del:function(k){delete db.entries[k]},
+    sig:function(o){return String(o.u||0)},ts:function(o){return o.u||0},stamp:false},
+  wonders:{
+    ids:function(){return db.wonders.filter(function(w){return !w.sample}).map(function(w){return w.id})},
+    get:wonderById,put:function(id,o){putIn(db.wonders,id,o)},del:function(id){db.wonders=db.wonders.filter(function(w){return w.id!==id})},
+    sig:jsig,ts:function(o){return o.u||0},stamp:true},
+  notes:{
+    ids:function(){return db.notes.filter(function(n){return !n.sample}).map(function(n){return n.id})},
+    get:noteById,put:function(id,o){putIn(db.notes,id,o)},del:function(id){db.notes=db.notes.filter(function(n){return n.id!==id})},
+    sig:jsig,ts:function(o){return o.u||0},stamp:true}
+};
+function localFrom(cn,r,id){
+  var o=Object.assign({},r);delete o.sample;
+  if(cn==='entries'){var b=blank();for(var f in b)if(o[f]==null)o[f]=b[f]}
+  else o.id=id;
+  return o;
+}
+function loadSent(){
+  try{S.sent=JSON.parse(localStorage.getItem('kenar-sync-'+S.cid))||{}}catch(e){S.sent={}}
+  ['entries','wonders','notes'].forEach(function(k){if(!S.sent[k])S.sent[k]={}});
+}
+function saveSent(){if(S.cid)try{localStorage.setItem('kenar-sync-'+S.cid,JSON.stringify(S.sent))}catch(e){}}
+function errText(e){
+  var c=e&&e.code||'';
+  if(c==='permission-denied')return 'Firestore kuralları erişime izin vermiyor. Firebase’de Rules bölümüne yeni kuralları yapıştırıp Publish et.';
+  if(c==='unavailable')return 'İnternet bağlantısı yok, tekrar dene.';
+  return 'Hata: '+(c||(e&&e.message)||'bilinmiyor');
+}
+function isDirty(){
+  if(!S.cid)return false;
+  return Object.keys(COL).some(function(cn){
+    var c=COL[cn],sent=S.sent[cn],ids=c.ids(),seen={},d=false;
+    ids.forEach(function(id){seen[id]=1;if(sent[id]!==c.sig(c.get(id)))d=true});
+    Object.keys(sent).forEach(function(id){if(!seen[id])d=true});
+    return d;
+  });
+}
+function syncHtml0(){
+  if(S.status==='file')return '<p class="hint">Bulut eşitleme için sayfa bir web adresinden (https) açılmalı.</p>';
+  if(S.status==='unavailable')return '<p class="hint">Bulut eşitleme yüklenemedi. İnternet bağlantını kontrol edip sayfayı yenile.</p>';
+  if(S.status==='init')return '';
+  var msg=S.msg?'<p class="hint" role="alert" style="flex-basis:100%">'+esc(S.msg)+'</p>':'';
+  if(!S.cid){
+    if(S.form)return '<div style="flex-basis:100%"><label class="hint" for="codeIn" style="display:block">Eşitleme kodu (en az 10 harf/rakam). Aynı kodu diğer cihazlarda da gireceksin. Kodu kaybedersen bulut notları açılamaz.</label>'
+      +'<input type="text" id="codeIn" class="line" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ör. 7k2m-x9fa-q3pw-b8dz">'
+      +'<div class="btnrow"><button type="button" class="mini on" data-act="codeOk"'+(S.busy?' disabled':'')+'>Kullan</button><button type="button" class="mini" data-act="codeGen">Rastgele üret</button><button type="button" class="mini" data-act="codeCancel">Vazgeç</button></div></div>'+msg;
+    return '<button type="button" class="mini on" data-act="codeForm">Bulut eşitlemeyi kur</button><span class="hint">Giriş gerekmez, bir eşitleme kodu belirlersin.</span>'+msg;
+  }
+  var txt,cls='';
+  if(S.busy)txt='Eşitleniyor…';
+  else if(S.msg)txt=S.msg;
+  else if(isDirty()){txt='● Kaydedilmemiş değişiklik var';cls=' st-dirty'}
+  else{txt='✓ Bulutla aynı'+(S.okAt?' · '+S.okAt:'');cls=' st-ok'}
+  return '<button type="button" class="mini on" data-act="syncNow"'+(S.busy?' disabled':'')+'>Güncelle</button><span class="mono'+cls+'" role="status">'+esc(txt)+'</span>'
+    +(S.show?'<span class="hint" style="flex-basis:100%">Kod: <b>'+esc(fmtCode(S.code))+'</b></span>':'')
+    +'<button type="button" class="link" data-act="codeShow">'+(S.show?'Kodu gizle':'Kodu göster')+'</button><button type="button" class="link" data-act="codeDel">Kodu kaldır</button>';
+}
+function syncHtml(){var h=syncHtml0();S.html=h;return h}
+function updSync(){
+  var el=document.getElementById('syncbar');if(!el)return;
+  var h=syncHtml0();if(h===S.html)return;
+  S.html=h;el.innerHTML=h;
+}
+function dropSamples(){
+  var n=0;
+  Object.keys(db.entries).forEach(function(k){if(db.entries[k].sample){delete db.entries[k];n++}});
+  var w=db.wonders.length,m=db.notes.length;
+  db.wonders=db.wonders.filter(function(x){return !x.sample});
+  db.notes=db.notes.filter(function(x){return !x.sample});
+  return n>0||w!==db.wonders.length||m!==db.notes.length;
+}
+function remoteRefresh(){
+  var a=document.activeElement,typing=a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA');
+  if(mode==='search'){if(typing)renderList();else rerender()}
+  else if(!typing)rerender();
+  else renderNotice();
+}
+function applyDocs(cn,list){
+  var c=COL[cn],sent=S.sent[cn],any=false,have={};
+  list.forEach(function(d){
+    var id=d.id;have[id]=1;
+    if(!d.o)return;
+    var l=c.get(id),rl=localFrom(cn,d.o,id),take;
+    /* bu cihazda silinmiş ve bulutta o günden beri değişmemiş: geri getirme, Güncelle’de silinecek */
+    if((!l||(cn==='entries'&&!has(l)))&&sent[id]!==undefined&&sent[id]===c.sig(rl))return;
+    if(!l||l.sample||(cn==='entries'&&!has(l)))take=true;
+    else if(cn==='entries')take=c.ts(rl)>c.ts(l);
+    else{var dirty=sent[id]!==undefined&&sent[id]!==c.sig(l);take=!dirty&&c.sig(rl)!==c.sig(l)}
+    if(take){c.put(id,rl);sent[id]=c.sig(rl);any=true}
+    else if(c.sig(rl)===c.sig(l))sent[id]=c.sig(l);
+  });
+  Object.keys(sent).forEach(function(id){
+    if(have[id])return;
+    var l=c.get(id);
+    if(l&&sent[id]===c.sig(l)){c.del(id);any=true}
+    delete sent[id];
+  });
+  return any;
+}
+function pull(){
+  var base=S.fs.collection('sync').doc(S.cid),names=['entries','wonders','notes'];
+  return Promise.all(names.map(function(cn){
+    return base.collection(cn).get({source:'server'}).then(function(sn){
+      return Promise.all(sn.docs.map(function(d){
+        return decDoc(d.data()).then(function(o){return {id:d.id,o:o}},function(){return {id:d.id,o:null}});
+      }));
+    });
+  })).then(function(res){
+    var any=false,total=0;
+    res.forEach(function(list,i){total+=list.length;if(applyDocs(names[i],list))any=true});
+    if(total>0&&dropSamples())any=true;
+    saveSent();
+    if(any){persist();remoteRefresh()}
+    return total;
+  });
+}
+function push(){
+  var base=S.fs.collection('sync').doc(S.cid),ops=[];
+  Object.keys(COL).forEach(function(cn){
+    var c=COL[cn],sent=S.sent[cn],seen={};
+    c.ids().forEach(function(id){
+      var o=c.get(id),sg=c.sig(o);seen[id]=1;
+      if(sent[id]===sg)return;
+      if(c.stamp)o.u=Date.now();
+      var d=JSON.parse(JSON.stringify(o));delete d.sample;
+      ops.push({r:base.collection(cn).doc(id),d:d,done:function(){sent[id]=sg}});
+    });
+    Object.keys(sent).forEach(function(id){
+      if(!seen[id])ops.push({r:base.collection(cn).doc(id),done:function(){delete sent[id]}});
+    });
+  });
+  return Promise.all(ops.map(function(op){return op.d?encObj(op.d).then(function(e){op.e=e}):Promise.resolve()})).then(function(){
+    var chunks=[];for(var i=0;i<ops.length;i+=400)chunks.push(ops.slice(i,i+400));
+    return Promise.all(chunks.map(function(ch){
+      var b=S.fs.batch();
+      ch.forEach(function(op){if(op.e)b.set(op.r,op.e);else b.delete(op.r)});
+      return b.commit().then(function(){ch.forEach(function(op){op.done()})});
+    }));
+  }).then(saveSent);
+}
+function syncNow(){
+  if(!S.cid||S.busy)return;
+  S.busy=true;S.msg='';updSync();
+  pull().then(push).then(function(){
+    var d=new Date();S.okAt=pad(d.getHours())+':'+pad(d.getMinutes());persist();
+  }).catch(function(e){S.msg=errText(e)}).then(function(){S.busy=false;updSync()});
+}
+function useCode(c,fromForm){
+  S.busy=true;S.msg='';updSync();
+  return deriveKeys(c).then(function(k){
+    S.code=c;S.cid=k.cid;S.key=k.key;S.form=false;S.status='in';
+    try{localStorage.setItem(CODEKEY,c)}catch(e){}
+    loadSent();
+    /* kod girilince yalnızca buluttaki notlar indirilir; buluta yazma sadece "Güncelle" ile olur */
+    return pull();
+  }).then(function(total){
+    if(fromForm&&total===0)S.msg='Bulutta bu kodla kayıt yok. İlk cihazsan sorun değil: “Güncelle” ile kaydet. Başka cihazdan geliyorsan kodu kontrol et.';
+  }).catch(function(e){S.msg=errText(e)}).then(function(){S.busy=false;updSync()});
+}
+function setCode(raw){
+  var c=normCode(raw);
+  if(c.length<10){S.msg='Kod en az 10 harf veya rakam olmalı.';updSync();return}
+  useCode(c,true);
+}
+function removeCode(){
+  if(!window.confirm('Bu cihazdan eşitleme kodu kaldırılsın mı? Kodu bir yere not ettiğinden emin ol. Cihazdaki notlar silinmez.'))return;
+  S.code='';S.cid='';S.key=null;S.status='out';S.show=false;S.msg='';S.busy=false;
+  try{localStorage.removeItem(CODEKEY)}catch(e){}
+  updSync();
+}
+function loadScript(src){return new Promise(function(res,rej){var el=document.createElement('script');el.src=src;el.onload=res;el.onerror=rej;document.head.appendChild(el)})}
+function startFb(){
+  try{
+    firebase.initializeApp(FBCFG);
+    S.fs=firebase.firestore();
+    var c='';try{c=localStorage.getItem(CODEKEY)||''}catch(e){}
+    if(c.length>=10)useCode(c,false);else{S.status='out';updSync()}
+  }catch(e){S.status='unavailable';updSync()}
+}
+function initSync(){
+  if(!/^https?:$/.test(location.protocol)||!window.crypto||!crypto.subtle){S.status='file';updSync();return}
+  var B='https://www.gstatic.com/firebasejs/10.14.1/';
+  loadScript(B+'firebase-app-compat.js').then(function(){return loadScript(B+'firebase-firestore-compat.js')})
+    .then(startFb,function(){S.status='unavailable';updSync()});
+}
+
 pwa();
 
 render();
+initSync();
 })();
 </script>
 </body>
